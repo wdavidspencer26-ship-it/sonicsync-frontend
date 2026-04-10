@@ -1,5 +1,5 @@
 // SonicSync API — wired to real backend at localhost:4000
-const BASE = "http://localhost:4000/api";
+const BASE = "https://sonicsync-backend-production.up.railway.app/api";
 
 // --- Helper function to call backend ---
 // Token management

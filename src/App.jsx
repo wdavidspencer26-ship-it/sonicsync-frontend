@@ -1,6 +1,8 @@
 import { useState, useCallback, useEffect } from "react";
 import { useApi } from "./hooks/useApi.js";
 import * as API  from "./api.js";
+import { searchSongs } from "./api";
+
 
 
 // Design tokens
@@ -437,6 +439,20 @@ const PostCard = ({ post, onLike, showModal }) => {
 // Feed Screen
 const FeedScreen = ({ showModal }) => {
   const { data, loading } = useApi(API.getFeed);
+  const [nowPlaying, setNowPlaying] = useState(null);
+
+  useEffect(() => {
+    const token = localStorage.getItem("spotify_token");
+    if (!token) return;
+    fetch("https://api.spotify.com/v1/me/player/currently-playing", {
+      headers: { Authorization: "Bearer " + token }
+    }).then(r => {
+      if (r.status === 204) return null;
+      return r.json();
+    }).then(d => {
+      if (d?.item) setNowPlaying({ song: d.item.name, artist: d.item.artists[0].name, cover: d.item.album.images[0].url });
+    }).catch(() => {});
+  }, []);
   const [posts, setPosts] = useState([]);
   const [dismissed, setDismissed] = useState(false);
 
@@ -461,10 +477,10 @@ const FeedScreen = ({ showModal }) => {
 
       {/* Now playing bar */}
       <div style={{ margin:"0 16px 12px", background:"linear-gradient(135deg,#1a2a1a,#0d1f0d)", border:`1px solid ${C.accent}33`, borderRadius:16, padding:"10px 14px", display:"flex", alignItems:"center", gap:12 }}>
-        <img src="https://picsum.photos/seed/nowplay/200" className="album-art" style={{ width:40, height:40 }} alt="now"/>
+        <img src={nowPlaying?.cover || "https://picsum.photos/seed/nowplay/200"} className="album-art" style={{ width:40, height:40 }} alt="now"/>
         <div style={{ flex:1, minWidth:0 }}>
-          <div style={{ fontSize:13, fontWeight:600 }}>From Eden</div>
-          <div style={{ fontSize:11, color:C.muted }}>Hozier</div>
+          <div style={{ fontSize:13, fontWeight:600 }}>{nowPlaying?.song || "Nothing playing"}</div>
+          <div style={{ fontSize:11, color:C.muted }}>{nowPlaying?.artist || "Open Spotify to sync"}</div>
         </div>
         <Waveform bars={4}/>
         <span style={{ fontSize:18, cursor:"pointer" }}>⏸</span>
@@ -875,7 +891,7 @@ const ModalSharePost = ({ closeModal }) => {
       setSearching(true);
       try {
         const data = await API.searchSongs(query || "popular");
-        setResults(data.tracks ?? []);
+        setResults(data.songs ?? []);
       } catch(e) { /* no token in demo */ }
       finally { setSearching(false); }
     }, 350);
@@ -883,6 +899,7 @@ const ModalSharePost = ({ closeModal }) => {
   }, [query]);
 
   const chosen = selected ?? results[0] ?? null;
+
 
   return (
     <ModalShell closeModal={closeModal}>

@@ -1,129 +1,74 @@
-// src/api.js  —  SonicSync API client
-//
-// All network calls live here. Components never call fetch() directly.
-// Spotify data arrives via the backend — the frontend never holds Spotify
-// credentials or calls api.spotify.com directly.
-
-
+// SonicSync API — wired to real backend at localhost:4000
 const BASE = "http://localhost:4000/api";
 
-async function request(method, path, body) {
-  const opts = { method, headers: { "Content-Type": "application/json" } };
-  if (body !== undefined) opts.body = JSON.stringify(body);
-  const res  = await fetch(`${BASE}${path}`, opts);
-let data;
-try { data = await res.json(); } catch { data = {}; }
-  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
-  return data;
+// --- Helper function to call backend ---
+// Token management
+export function getToken() { return localStorage.getItem("spotify_token"); }
+export function setToken(t) { localStorage.setItem("spotify_token", t); }
+
+export function loginWithSpotify() {
+  const popup = window.open(
+    "http://localhost:4000/api/auth/spotify",
+    "spotify-login",
+    "width=500,height=700"
+  );
+  window.addEventListener("message", (e) => {
+    if (e.data?.access_token) {
+      setToken(e.data.access_token);
+      window.location.reload();
+    }
+  }, { once: true });
 }
 
-const get   = (path)       => request("GET",    path);
-const post  = (path, body) => request("POST",   path, body);
-const put   = (path, body) => request("PUT",    path, body);
-const patch = (path, body) => request("PATCH",  path, body);
-const del   = (path)       => request("DELETE", path);
-
-// ── Auth (Spotify OAuth) ──────────────────────────────────────────────────
-
-/** Redirect the browser to the Spotify consent page. */
-export const loginWithSpotify = () => {
-  window.location.href = `${BASE}/auth/spotify`;
-};
-
-/** Fetch the current Spotify profile for a connected user. */
-export const getMySpotifyProfile = (userId = "me") =>
-  get(`/auth/me?userId=${userId}`);
-
-// ── Feed ──────────────────────────────────────────────────────────────────
-
-export const getFeed         = ()             => get("/feed");
-export const createFeedPost  = (payload)      => post("/feed", payload);
-export const likePost        = (postId)       => post(`/feed/${postId}/like`);
-export const addPostSong     = (postId)       => post(`/feed/${postId}/add`);
-export const getComments     = (postId)       => get(`/feed/${postId}/comments`);
-export const addComment      = (postId, text) => post(`/feed/${postId}/comments`, { text });
+async function req(path, options = {}) {
+  const res = await fetch(`${BASE}${path}`, {
+    headers: { "Content-Type": "application/json", "ngrok-skip-browser-warning": "true" },
+    ...options,
+  });
+  if (!res.ok) throw new Error(`API error ${res.status}: ${path}`);
+  return res.json();
+}
 
 
-// ── Friends ───────────────────────────────────────────────────────────────
 
-/** Fetch friends list. Pass live=true to trigger Spotify currently-playing refresh. */
-export const getFriends = (live = false) =>
-  get(`/friends${live ? "?live=true" : ""}`);
 
-export const nudgeFriend = (userId, message) =>
-  post(`/friends/${userId}/nudge`, { message });
+// Feed
+export async function getFeed() { return req("/feed"); }
+export async function likePost(id) { return req(`/feed/${id}/like`, { method: "POST" }); }
+export async function addPostSong(id) { return req(`/feed/${id}/add`, { method: "POST" }); }
+export async function getPostComments(id) { return req(`/feed/${id}/comments`); }
+export async function postComment(id, text) { return req(`/feed/${id}/comments`, { method: "POST", body: JSON.stringify({ text }) }); }
+export async function createPost(data) { return req("/feed", { method: "POST", body: JSON.stringify(data) }); }
 
-export const getPlaylistRequests = (scope) => {
-  const qs = scope ? `?scope=${scope}` : "";
-  return get(`/friends/playlist-requests${qs}`);
-};
+// Song Search (Spotify)
+export async function searchSongs(query) {
+  const q = (!query || query === "popular") ? "top hits" : query;
+  return req(`/shows/songs/search?q=${encodeURIComponent(q)}&limit=10`);
+}
 
-export const createPlaylistRequest = (payload) =>
-  post("/friends/playlist-requests", payload);
+// Friends
+export async function getFriends() { return req("/friends"); }
+export async function nudgeFriend(userId, message) { return req(`/friends/${userId}/nudge`, { method: "POST", body: JSON.stringify({ message }) }); }
+export async function getPlaylistRequests(scope) {
+  const query = scope && scope !== "all" ? `?scope=${scope}` : "";
+  return req(`/friends/playlist-requests${query}`);
+}
+export async function createPlaylistRequest(prompt, scope) { return req("/friends/playlist-requests", { method: "POST", body: JSON.stringify({ prompt, scope }) }); }
+export async function getFriendsTopSongs(period = "week") { return req(`/friends/top-songs?period=${period}`); }
+export async function startVibeSync({ playlistName, currentSong }) { return req("/friends/vibe-sync", { method: "POST", body: JSON.stringify({ playlistName, currentSong }) }); }
+export async function endVibeSync(sessionId) { return req(`/friends/vibe-sync/${sessionId}`, { method: "DELETE" }); }
 
-export const getFriendsTopSongs = (period = "week") =>
-  get(`/friends/top-songs?period=${period}`);
+// Moments
+export async function getMoments() { return req("/moments"); }
+export async function getPinnedMoment() { return req("/moments/pinned"); }
+export async function setPinnedMoment(momentId) { return req("/moments/pinned", { method: "PUT", body: JSON.stringify({ momentId }) }); }
+export async function likeMoment(id) { return req(`/moments/${id}/like`, { method: "POST" }); }
+export async function createMoment(data) { return req("/moments", { method: "POST", body: JSON.stringify(data) }); }
 
-export const getVibeSyncSessions = () => get("/friends/vibe-sync");
-
-export const startVibeSync = (payload) => post("/friends/vibe-sync", payload);
-
-export const inviteToVibeSync = (sessionId, userId) =>
-  post(`/friends/vibe-sync/${sessionId}/invite`, { userId });
-
-export const endVibeSync = (sessionId) => del(`/friends/vibe-sync/${sessionId}`);
-
-// ── Moments ───────────────────────────────────────────────────────────────
-
-export const getMoments        = ()             => get("/moments");
-export const createMoment      = (payload)      => post("/moments", payload);
-export const likeMoment        = (momentId)     => post(`/moments/${momentId}/like`);
-export const updateMomentTags  = (momentId, tags) => patch(`/moments/${momentId}/tags`, { tags });
-export const getPinnedMoment   = ()             => get("/moments/pinned");
-export const setPinnedMoment   = (momentId)     => put("/moments/pinned", { momentId });
-
-// ── Shows ─────────────────────────────────────────────────────────────────
-
-export const getUpcomingShows = () => get("/shows/upcoming");
-export const addUpcomingShow  = (payload) => post("/shows/upcoming", payload);
-
-export const rsvpShow = (showId, status) =>
-  post(`/shows/upcoming/${showId}/rsvp`, { status });
-
-export const getShowHistory  = ()       => get("/shows/history");
-export const getShowDetail   = (showId) => get(`/shows/history/${showId}`);
-export const logShow         = (payload) => post("/shows/history", payload);
-
-export const getArtists = () => get("/shows/artists");
-
-export const getArtistMoments = (artist) =>
-  get(`/shows/artists/${encodeURIComponent(artist)}/moments`);
-
-/** Fetch live Spotify data for an artist (image, top tracks, genres). */
-export const getArtistSpotifyData = (artist, userId = "me") =>
-  get(`/shows/artists/${encodeURIComponent(artist)}/spotify?userId=${userId}`);
-
-/** Search the Spotify catalog — used for the "Post a Song" modal. */
-export const searchSongs = (q, userId = "me", limit = 10) => {
-  const qs = new URLSearchParams({ q, userId, limit }).toString();
-  return get(`/shows/songs/search?${qs}`);
-};
-
-/** Fetch a single Spotify track's metadata. */
-export const getTrack = (trackId, userId = "me") =>
-  get(`/shows/songs/${trackId}?userId=${userId}`);
-
-/** Fetch Spotify recommendations for discovery tags. */
-export const getRecommendations = ({ seedArtists = [], seedTracks = [], userId = "me", limit = 5 }) => {
-  const qs = new URLSearchParams({
-    userId,
-    seedArtists: seedArtists.join(","),
-    seedTracks:  seedTracks.join(","),
-    limit,
-  }).toString();
-  return get(`/shows/recommendations?${qs}`);
-};
-
-/** Per-song playlist save counts. */
-export const getSongStats = () => get("/shows/songs/stats");
-
+// Shows
+export async function getUpcomingShows() { return req("/shows/upcoming"); }
+export async function rsvpShow(showId, status) { return req(`/shows/upcoming/${showId}/rsvp`, { method: "POST", body: JSON.stringify({ status }) }); }
+export async function getShowHistory() { return req("/shows/history"); }
+export async function getArtists() { return req("/shows/artists"); }
+export async function getArtistSpotifyData(artistName) { return req(`/shows/artists/${encodeURIComponent(artistName)}/spotify`); }
+export async function getArtistMoments(artistName) { return req(`/shows/artists/${encodeURIComponent(artistName)}/moments`); }
